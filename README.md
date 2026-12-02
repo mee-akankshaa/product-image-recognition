@@ -18,6 +18,7 @@ The backend is Java 21 and Spring Boot. [Spring AI](https://spring.io/projects/s
 - [How it works](#how-it-works)
 - [Project structure](#project-structure)
 - [Run it locally](#run-it-locally)
+- [Deploy to Render](#deploy-to-render-free)
 - [API](#api)
 - [Challenges and how I solved them](#challenges-and-how-i-solved-them)
 - [Real results and limitations](#real-results-and-limitations)
@@ -73,7 +74,8 @@ All screenshots are of the running app with real model output. The header shows 
 | **RFC 9457 `ProblemDetail`** | Error responses | Built into Spring. Gives every error a consistent JSON shape that the frontend can show directly. |
 | **JUnit 5, Mockito, MockMvc** | Tests | Spring Boot's standard test stack. Mocking the model means tests run without a key or network. |
 | **Maven** | Build | Spring's default build tool. The Maven wrapper (`mvnw`) means you don't need to install Maven yourself. |
-| **Docker** | Runs Ollama | The simplest way to run Ollama on any OS |
+| **Docker** | Packages the app, and runs Ollama | One image that runs the same way locally and on a host. A multi-stage build keeps the final image to a JRE only. |
+| **Render** | Hosting | Free plan, builds straight from the `Dockerfile` and redeploys on every push. Secrets are kept out of the repo. |
 
 ## How it works
 
@@ -199,6 +201,32 @@ Open http://localhost:8080.
 | `OPENAI_API_KEY` | none | Needed for OpenAI |
 | `OPENAI_MODEL` | `gpt-4o-mini` | OpenAI model |
 
+### With Docker
+
+```bash
+docker build -t product-lens .
+docker run -p 8080:8080 -e GEMINI_API_KEY=your-key product-lens
+```
+
+The image runs as a non-root user and stays within 512 MB of memory (about 210 MB in use).
+
+## Deploy to Render (free)
+
+The repo includes a [`render.yaml`](render.yaml) blueprint and a [`Dockerfile`](Dockerfile).
+
+1. Create a free Gemini API key at [Google AI Studio](https://aistudio.google.com/apikey).
+2. Sign in to [Render](https://render.com) with GitHub.
+3. Choose **New → Blueprint**, select this repository and click **Apply**.
+4. When Render asks for `GEMINI_API_KEY`, paste the key. It is stored in Render and never committed.
+
+Render builds the Docker image and deploys it. It redeploys automatically on every push to `main`.
+
+Notes:
+
+- The app needs the key to start. Without one, startup fails with an error about creating `googleGenAiClient`.
+- On the free plan the service sleeps after 15 minutes without traffic, so the first request after that takes about a minute.
+- Ollama isn't used on Render, because the model needs more memory and CPU than the free plan has.
+
 ## API
 
 ### `POST /api/recognize`
@@ -262,7 +290,7 @@ I tested with the local `gemma3:4b` model on a CPU-only machine. Here is an hone
 | Mug next to an Amazon Echo Dot | "White Mug", `Home & Kitchen > Drinkware > Mugs`, speaker mentioned in the description | Reasonable. In one earlier run it guessed "Nike" for the mug's logo and "Echo Dot (4th Gen)" for the speaker, and neither can be confirmed from the photo. |
 | A PDF file | Rejected with a clear message | Correct |
 
-The Gemini and OpenAI providers are covered by startup tests but haven't yet been run against their live APIs.
+The Gemini and OpenAI providers are covered by startup tests. Both reached their live APIs and returned "invalid key" errors for a placeholder key, so the full request path works up to authentication. Neither has been run with a real key yet.
 
 What this shows:
 
@@ -279,7 +307,7 @@ What this shows:
 - **Catalogue matching (RAG):** store a shop's own products as embeddings with Spring AI's `VectorStore`, then match a photo to an exact SKU and price
 - **Streaming:** stream the description as the model writes it, so the UI isn't stuck on a spinner
 - **Camera capture** on mobile, using `capture="environment"`
-- **Docker image and CI:** a `Dockerfile` and a GitHub Actions workflow to build, test and publish
+- **CI:** a GitHub Actions workflow to run the tests on every pull request
 - **Rate limiting** with Bucket4j, so a public demo can't use up the API quota
 
 ## Tests

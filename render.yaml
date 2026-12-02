@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: product-lens
+    runtime: docker
+    plan: free
+    branch: main
+    autoDeploy: true
+    healthCheckPath: /api/info
+    envVars:
+      - key: AI_PROVIDER
+        value: google-genai
+      - key: GEMINI_API_KEY
+        sync: false # entered in the Render dashboard, never committed
