@@ -2,6 +2,10 @@
 
 Upload a photo of a product and Product Lens tells you what it is: the product name, brand, category, the features it can see, search tags and a confidence score.
 
+**Live demo: https://product-lens-dxzt.onrender.com** (free hosting, so the first visit after a quiet spell can take about a minute to wake up)
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/mee-akankshaa/product-image-recognition)
+
 The backend is Java 21 and Spring Boot. [Spring AI](https://spring.io/projects/spring-ai) sends the image to a vision model and maps the reply straight into a typed Java record. You pick the AI provider with one setting: **Google Gemini** (the default, with a free API key), **Ollama** (runs on your own machine, no key needed) or **OpenAI**.
 
 ![Product Lens identifying a pair of Superga sneakers](docs/screenshots/04-result-sneaker.png)
@@ -216,7 +220,7 @@ The image runs as a non-root user and stays within 512 MB of memory (about 210 M
 
 ## Deploy to Render (free)
 
-The repo includes a [`render.yaml`](render.yaml) blueprint and a [`Dockerfile`](Dockerfile).
+The live demo runs on Render's free plan. The repo includes a [`render.yaml`](render.yaml) blueprint and a [`Dockerfile`](Dockerfile). The quickest way is the **Deploy to Render** button at the top of this page.
 
 1. Create a free Gemini API key at [Google AI Studio](https://aistudio.google.com/apikey).
 2. Sign in to [Render](https://render.com) with GitHub.
