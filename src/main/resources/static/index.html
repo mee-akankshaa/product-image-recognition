@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Product Lens · Image Recognition</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      Product Lens
+    </div>
+    <span class="stack">Java 21 · Spring Boot · Spring AI</span>
+  </header>
+
+  <main>
+    <section class="intro">
+      <h1>Recognise any product from a photo</h1>
+      <p>Upload an image and the model identifies the product, brand and category, with the features it can see.</p>
+    </section>
+
+    <div class="grid">
+      <section class="panel">
+        <label id="dropzone" class="dropzone" for="file">
+          <input id="file" type="file" accept="image/jpeg,image/png,image/gif,image/webp" hidden>
+          <div id="placeholder" class="placeholder">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/></svg>
+            <strong>Drop an image here</strong>
+            <span>or click to browse · JPEG, PNG, GIF, WEBP · max 5 MB</span>
+          </div>
+          <img id="preview" alt="Selected image preview" hidden>
+        </label>
+        <div class="actions">
+          <button id="analyse" class="primary" disabled>Analyse image</button>
+          <button id="reset" class="ghost" hidden>Choose another</button>
+        </div>
+      </section>
+
+      <section class="panel result" aria-live="polite">
+        <div id="empty" class="state">
+          <p>Results appear here.</p>
+        </div>
+        <div id="loading" class="state" hidden>
+          <div class="spinner"></div>
+          <p>Analysing image…</p>
+        </div>
+        <div id="error" class="state error" hidden></div>
+        <article id="output" hidden>
+          <div class="badge" id="kind"></div>
+          <h2 id="name"></h2>
+          <dl class="meta">
+            <div><dt>Brand</dt><dd id="brand"></dd></div>
+            <div><dt>Category</dt><dd id="category"></dd></div>
+          </dl>
+          <div class="confidence">
+            <div class="label"><span>Confidence</span><span id="confText"></span></div>
+            <div class="bar"><div id="confBar"></div></div>
+          </div>
+          <p id="description" class="description"></p>
+          <h3>Visible features</h3>
+          <ul id="features" class="features"></ul>
+          <h3>Tags</h3>
+          <div id="tags" class="tags"></div>
+        </article>
+      </section>
+    </div>
+  </main>
+
+  <footer>Built by Akanksha Dubey · Results are AI-generated and may be inaccurate.</footer>
+  <script src="app.js"></script>
+</body>
+</html>
