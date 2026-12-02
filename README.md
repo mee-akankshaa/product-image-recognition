@@ -23,6 +23,7 @@ The backend is Java 21 and Spring Boot. [Spring AI](https://spring.io/projects/s
 - [Project structure](#project-structure)
 - [Run it locally](#run-it-locally)
 - [Deploy to Render](#deploy-to-render-free)
+- [Keeping the API key safe](#keeping-the-api-key-safe)
 - [API](#api)
 - [Challenges and how I solved them](#challenges-and-how-i-solved-them)
 - [Real results and limitations](#real-results-and-limitations)
@@ -234,6 +235,15 @@ Notes:
 - The app needs the key to start. Without one, startup fails with an error about creating `googleGenAiClient`.
 - On the free plan the service sleeps after 15 minutes without traffic, so the first request after that takes about a minute.
 - Ollama isn't used on Render, because the model needs more memory and CPU than the free plan has.
+
+## Keeping the API key safe
+
+The repo is public, so no API key is ever written into it:
+
+- **Keys come only from environment variables:** `application.properties` contains only `${GEMINI_API_KEY:}` and `${OPENAI_API_KEY:}`. On Render the key is entered in the dashboard (`sync: false` in [`render.yaml`](render.yaml)), so it is never committed.
+- **Nothing key-related reaches the browser:** `GET /api/info` returns only the provider and model name. Provider errors (which can quote the key, for example `Incorrect API key provided: sk-…`) are logged on the server, and the client gets a generic 502 message. A test checks this.
+- **Checked before publishing:** the full git history and the files on GitHub were scanned for the key itself and for common key patterns (`AIza…`, `sk-…`, tokens). Nothing was found.
+- **If a key is ever exposed** (pasted into a chat, a screenshot or a commit), delete it in Google AI Studio, create a new one, and update it in Render under *Environment*.
 
 ## API
 
