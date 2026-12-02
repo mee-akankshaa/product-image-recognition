@@ -1,5 +1,9 @@
 const MAX_BYTES = 5 * 1024 * 1024;
+const MAX_SIDE = 1600; // vision models downscale anyway; smaller uploads are faster
+const SOURCE_LIMIT = 25 * 1024 * 1024; // phone photos are often over 5 MB before resizing
 const TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"];
+
+let isLocalModel = false;
 
 const $ = (id) => document.getElementById(id);
 const fileInput = $("file");
@@ -21,10 +25,39 @@ function showError(message) {
   show("error");
 }
 
-function select(file) {
+// Shrinks large photos in the browser so they fit the upload limit and send faster.
+// GIFs and small images are sent unchanged.
+async function shrink(file) {
+  if (file.type === "image/gif") return file;
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+  if (scale === 1 && file.size <= MAX_BYTES) {
+    bitmap.close();
+    return file;
+  }
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.9));
+  return blob ? new File([blob], file.name.replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" }) : file;
+}
+
+async function select(file) {
   if (!file) return;
   if (!TYPES.includes(file.type)) {
     showError("Unsupported file. Upload a JPEG, PNG, GIF or WEBP image.");
+    return;
+  }
+  if (file.size > SOURCE_LIMIT || (file.type === "image/gif" && file.size > MAX_BYTES)) {
+    showError("Image is too large. Maximum size is 5 MB.");
+    return;
+  }
+  try {
+    file = await shrink(file);
+  } catch {
+    showError("Could not read this image. Try another file.");
     return;
   }
   if (file.size > MAX_BYTES) {
@@ -105,6 +138,18 @@ async function analyse() {
     analyseBtn.disabled = !selected;
   }
 }
+
+fetch("/api/info")
+  .then((r) => (r.ok ? r.json() : null))
+  .then((info) => {
+    if (!info) return;
+    $("model").textContent = ` · ${info.provider}: ${info.model}`;
+    isLocalModel = info.provider.startsWith("Ollama");
+    $("loadingHint").textContent = isLocalModel
+      ? "Running on a local model. This can take a minute or more without a GPU."
+      : "";
+  })
+  .catch(() => {});
 
 fileInput.addEventListener("change", () => select(fileInput.files[0]));
 analyseBtn.addEventListener("click", analyse);

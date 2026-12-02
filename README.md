@@ -1,86 +1,286 @@
 # Product Lens: product image recognition with Spring AI
 
-Upload a photo of a product and get back its name, brand, category, a confidence score, the visible features and search tags.
-The backend is Java 21 and Spring Boot. It uses [Spring AI](https://spring.io/projects/spring-ai) to send the image to an OpenAI vision model and maps the reply straight into a Java record.
+Upload a photo of a product and Product Lens tells you what it is: the product name, brand, category, the features it can see, search tags and a confidence score.
 
-![Product Lens screenshot](docs/screenshot.png)
-<sub>The UI showing a sample result.</sub>
+The backend is Java 21 and Spring Boot. [Spring AI](https://spring.io/projects/spring-ai) sends the image to a vision model and maps the reply straight into a typed Java record. You pick the AI provider with one setting: **Google Gemini** (the default, with a free API key), **Ollama** (runs on your own machine, no key needed) or **OpenAI**.
 
-## Features
+![Product Lens identifying a pair of Superga sneakers](docs/screenshots/04-result-sneaker.png)
 
-- Upload by drag-and-drop or file picker, with an instant preview
-- Structured output: Spring AI's `.entity(RecognitionResult.class)` turns the model's reply into a typed Java record
-- Recognises when an image doesn't show a product, and says what it shows instead
-- File type is checked from the file's leading bytes, not the client's `Content-Type` (JPEG, PNG, GIF and WEBP, up to 5 MB)
-- Errors come back as RFC 9457 `ProblemDetail`. Provider errors and API keys are logged on the server only and never reach the client
-- Responsive, dependency-free frontend served by the same Spring Boot app
+<sub>A real result from the local `gemma3:4b` model through Ollama. The model read the brand from the logo on the shoe.</sub>
 
-## Tech stack
+---
 
-| Layer | Tech |
+## Contents
+
+- [What it can do](#what-it-can-do)
+- [Screenshots](#screenshots)
+- [Tech stack and why](#tech-stack-and-why)
+- [How it works](#how-it-works)
+- [Project structure](#project-structure)
+- [Run it locally](#run-it-locally)
+- [API](#api)
+- [Challenges and how I solved them](#challenges-and-how-i-solved-them)
+- [Real results and limitations](#real-results-and-limitations)
+- [What could be added next](#what-could-be-added-next)
+- [Tests](#tests)
+- [Credits](#credits)
+
+## What it can do
+
+- **Identify a product from a photo:** returns its name, brand, category path (for example `Shoes > Sneakers`), a short description, up to 6 visible features and up to 8 search tags
+- **Read brands from logos and labels**, and fall back to a descriptive name such as "White Mug" when no brand is visible
+- **Flag photos with no product**, such as a landscape: the model is told to set `isProduct` to false and describe what it sees instead
+- **Switch AI providers without changing code:** Gemini, Ollama or OpenAI, picked with `AI_PROVIDER`
+- **Take any photo:** drag and drop or browse, with a preview. Large phone photos are resized in the browser before upload. A 4800×3600 PNG went out as a 432 KB JPEG.
+- **Validate safely:** the server checks the file's real type from its first bytes, not from the name or `Content-Type`, and never shows the user provider errors or API keys
+- **Work on any screen:** the layout adapts to desktop and mobile
+
+## Screenshots
+
+| Start | Image selected |
 |---|---|
-| Backend | Java 21, Spring Boot 4.2, Spring Web MVC |
-| AI | Spring AI 2.1 `ChatClient` with OpenAI `gpt-4o-mini` (vision) |
-| Frontend | HTML, CSS, vanilla JavaScript |
-| Tests | JUnit 5, Mockito, MockMvc |
+| ![Empty upload screen](docs/screenshots/01-home.png) | ![Photo selected, ready to analyse](docs/screenshots/02-selected.png) |
+
+| Analysing (local model hint) | Result |
+|---|---|
+| ![Spinner while the model works](docs/screenshots/03-analysing.png) | ![Result card for the sneakers](docs/screenshots/04-result-sneaker.png) |
+
+| Two products in one photo | Unsupported file |
+|---|---|
+| ![Mug and smart speaker result](docs/screenshots/05-result-echo.png) | ![Clear error for a PDF upload](docs/screenshots/07-error.png) |
+
+<details>
+<summary>Mobile view</summary>
+
+<img src="docs/screenshots/06-mobile.png" alt="Product Lens on a phone-sized screen" width="320">
+
+</details>
+
+All screenshots are of the running app with real model output. The header shows which provider and model answered.
+
+## Tech stack and why
+
+| Technology | What it does here | Why I chose it |
+|---|---|---|
+| **Java 21** | Language and runtime | Current LTS release. Records make the AI response type a single line of code. |
+| **Spring Boot 4.2** | Web server, config, dependency injection | The standard way to build Java web apps. Auto-configuration means almost no setup code. |
+| **Spring AI 2.1** | Talks to the AI model | One `ChatClient` API for every provider, so switching between Gemini, Ollama and OpenAI is a config change, not a rewrite. It can attach images to a prompt (`.media(...)`) and turn the reply into a Java object (`.entity(...)`). |
+| **Google Gemini** (`gemini-2.5-flash`) | Default vision model | Fast, strong at reading images, and has a free API key from Google AI Studio |
+| **Ollama** (`gemma3:4b`) | Local vision model | Free, needs no key and keeps images on your own machine. Gemma 3 4B is one of the smallest models that can actually see images. |
+| **OpenAI** (`gpt-4o-mini`) | Optional third provider | Widely used. Shows that the provider layer really is swappable. |
+| **Jackson `@JsonPropertyDescription`** | Describes each output field to the model | Spring AI builds a JSON schema from the record, and these descriptions go into it. This is how the model knows that a category should look like `Shoes > Sneakers`. |
+| **HTML, CSS and plain JavaScript** | Frontend | No build step or framework for one screen. Spring Boot serves it, so the whole app deploys as one JAR. |
+| **RFC 9457 `ProblemDetail`** | Error responses | Built into Spring. Gives every error a consistent JSON shape that the frontend can show directly. |
+| **JUnit 5, Mockito, MockMvc** | Tests | Spring Boot's standard test stack. Mocking the model means tests run without a key or network. |
+| **Maven** | Build | Spring's default build tool. The Maven wrapper (`mvnw`) means you don't need to install Maven yourself. |
+| **Docker** | Runs Ollama | The simplest way to run Ollama on any OS |
 
 ## How it works
 
-```
-Browser ──multipart/form-data──▶ POST /api/recognize
-                                   │
-                    RecognitionController
-                                   │
-                    ImageRecognitionService
-                      1. validate image bytes (ImageType)
-                      2. ChatClient.prompt()
-                           .user(text + media(image))
-                           .call()
-                           .entity(RecognitionResult.class)
-                                   │
-                              OpenAI vision model
+### Request flow
+
+```mermaid
+sequenceDiagram
+    actor User
+    participant UI as Browser (app.js)
+    participant C as RecognitionController
+    participant S as ImageRecognitionService
+    participant AI as Spring AI ChatClient
+    participant M as Vision model<br/>(Gemini / Ollama / OpenAI)
+
+    User->>UI: Drop or pick a photo
+    UI->>UI: Check type, resize if large, show preview
+    User->>UI: Click "Analyse image"
+    UI->>C: POST /api/recognize (multipart)
+    C->>S: recognize(bytes)
+    S->>S: Detect real image type from first bytes
+    alt Not a JPEG/PNG/GIF/WEBP
+        S-->>UI: 400 ProblemDetail
+    end
+    S->>AI: system prompt + text + image + JSON schema
+    AI->>M: Provider-specific API call
+    M-->>AI: JSON text
+    AI-->>S: RecognitionResult (typed record)
+    S-->>C: RecognitionResult
+    C-->>UI: 200 JSON
+    UI->>User: Result card
 ```
 
-## Run locally
+### The core of it
 
-Prerequisites: JDK 21 and an [OpenAI API key](https://platform.openai.com/api-keys).
+The whole AI call is one chain in [`ImageRecognitionService`](src/main/java/dev/akanksha/recognition/ImageRecognitionService.java):
+
+```java
+return chatClient.prompt()
+        .user(u -> u.text("Identify the product in this image.")
+                .media(type.mimeType(), new ByteArrayResource(image)))
+        .call()
+        .entity(RecognitionResult.class);
+```
+
+- `.media(...)` attaches the image to the user message.
+- `.entity(RecognitionResult.class)` makes Spring AI build a JSON schema from the record (including each field's `@JsonPropertyDescription`), add it to the prompt, and parse the model's reply back into the record.
+- A system prompt sets the rules: describe only what is visible, don't invent model numbers, and pick the clearest product when there are several.
+
+### Switching providers
+
+All three provider starters are on the classpath. Spring AI's `spring.ai.model.chat` property decides which one becomes the `ChatModel`:
+
+```properties
+spring.ai.model.chat=${AI_PROVIDER:google-genai}   # or ollama, openai
+```
+
+Nothing else in the code knows or cares which provider is active.
+
+## Project structure
+
+```
+src/main/java/dev/akanksha/recognition/
+├── ProductImageRecognitionApplication.java   Spring Boot entry point
+├── RecognitionController.java                POST /api/recognize
+├── ModelInfoController.java                  GET /api/info (active provider and model)
+├── ImageRecognitionService.java              Validation + the Spring AI call
+├── RecognitionResult.java                    Typed result, with field descriptions for the model
+├── ImageType.java                            Detects JPEG/PNG/GIF/WEBP from file bytes
+├── InvalidImageException.java
+└── ApiExceptionHandler.java                  Turns errors into safe ProblemDetail responses
+src/main/resources/
+├── application.properties                    Provider switch, models, upload limits
+└── static/                                   index.html, styles.css, app.js
+src/test/java/...                             Unit, web and startup tests
+docs/screenshots/                             README images
+```
+
+## Run it locally
+
+You need **JDK 21** and one of the three providers.
+
+### Option 1: Google Gemini (default)
+
+Get a free API key from [Google AI Studio](https://aistudio.google.com/apikey). You only need a Google account.
+
+```bash
+export GEMINI_API_KEY=your-key
+./mvnw spring-boot:run
+```
+
+### Option 2: Ollama (local, no API key)
+
+Start Ollama, for example with Docker:
+
+```bash
+docker run -d --name ollama -p 11434:11434 -v ollama:/root/.ollama ollama/ollama
+```
+
+Run the app with the Ollama provider. On first start it downloads the model (about 3 GB).
+
+```bash
+AI_PROVIDER=ollama ./mvnw spring-boot:run
+```
+
+### Option 3: OpenAI
 
 ```bash
 export OPENAI_API_KEY=sk-...
-./mvnw spring-boot:run
+AI_PROVIDER=openai ./mvnw spring-boot:run
 ```
 
 Open http://localhost:8080.
 
-To use a different vision model, set `OPENAI_MODEL`, for example `OPENAI_MODEL=gpt-4o`.
+### Settings
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `AI_PROVIDER` | `google-genai` | `google-genai`, `ollama` or `openai` |
+| `GEMINI_API_KEY` | none | Needed for Gemini |
+| `GEMINI_MODEL` | `gemini-2.5-flash` | Gemini model |
+| `OLLAMA_BASE_URL` | `http://localhost:11434` | Where Ollama runs |
+| `OLLAMA_MODEL` | `gemma3:4b` | Any Ollama vision model, for example `qwen2.5vl:3b` |
+| `OPENAI_API_KEY` | none | Needed for OpenAI |
+| `OPENAI_MODEL` | `gpt-4o-mini` | OpenAI model |
 
 ## API
 
-`POST /api/recognize` takes a `multipart/form-data` request with one field, `image`.
+### `POST /api/recognize`
+
+Send a `multipart/form-data` request with one field, `image`.
 
 ```bash
-curl -F image=@shoe.jpg http://localhost:8080/api/recognize
+curl -F image=@superga.jpg http://localhost:8080/api/recognize
 ```
+
+This is the real response for the sneaker photo above:
 
 ```json
 {
   "isProduct": true,
-  "productName": "Running shoe",
-  "brand": "Unknown",
-  "category": "Footwear > Sneakers",
-  "confidence": 0.82,
-  "description": "A white mesh running shoe with a thick foam sole.",
-  "features": ["White mesh upper", "Thick foam midsole"],
-  "tags": ["shoe", "running", "sneaker"]
+  "productName": "Superga Sneakers",
+  "brand": "Superga",
+  "category": "Shoes > Sneakers",
+  "confidence": 0.95,
+  "description": "Two pairs of navy blue Superga sneakers are shown on a grey surface. The shoes have white soles and silver laces.",
+  "features": ["Navy blue", "Canvas", "White soles", "Silver laces", "Sneakers", "Superga"],
+  "tags": ["sneakers", "canvas", "shoes", "navy", "white", "lace-up", "casual", "Superga"]
 }
 ```
 
 | Status | When |
 |---|---|
 | 200 | Image analysed |
-| 400 | No file, or the file isn't a supported image |
-| 413 | File larger than 5 MB |
-| 502 | The AI provider call failed |
+| 400 | No file sent, or the file isn't a JPEG, PNG, GIF or WEBP |
+| 413 | File over 5 MB |
+| 502 | The AI provider call failed. The cause is logged on the server, and the client gets a generic message. |
+
+### `GET /api/info`
+
+```json
+{ "provider": "Ollama (local)", "model": "gemma3:4b" }
+```
+
+## Challenges and how I solved them
+
+| # | Challenge | What happened | How I solved it |
+|---|---|---|---|
+| 1 | **No paid API key** | The first version used OpenAI only, and there was no key to test it with. | Added Gemini (free key) and Ollama (no key) as providers behind Spring AI's `spring.ai.model.chat` switch. The code stayed the same. |
+| 2 | **Three AI starters broke startup** | With every starter on the classpath, Spring AI also auto-created embedding and "decision" models. Ollama's tried to contact the server on startup, so the app crashed even when Gemini was selected. | Set the unused model types to `none` (`spring.ai.model.embedding=none`, `spring.ai.model.decision=none`, …). Added a startup test for each provider so this can't come back unnoticed. |
+| 3 | **Very new framework versions** | Spring Boot 4.2 and Spring AI 2.1 were newer than most examples and docs. Spring Initializr also wrote `4.2.0.RELEASE` into the POM, a version Maven Central doesn't have. | Fixed the version to `4.2.0`. Checked the real API (`ChatClient`, `.media()`, `.entity()`) and property names against the library JARs instead of trusting older tutorials. |
+| 4 | **Vague model output** | Early results had flat categories such as `mug`, and the product name "Unknown" whenever no brand was visible. | Added a `@JsonPropertyDescription` to every record field, with format examples, so the rules travel inside the JSON schema. Categories became `Home & Kitchen > Drinkware > Mugs` and names became "White Mug". I kept the examples different from my test photos so the results weren't biased. |
+| 5 | **Two products in one photo** | For a mug next to a smart speaker, the model didn't know which item to describe. | The system prompt now says to pick the clear subject, or else the most identifiable item, and to mention the others in the description. |
+| 6 | **Slow on CPU** | The local model takes about 36 s per image on a CPU, and about 80 s for the first image while it loads. | The UI shows a "this can take a minute" hint when the provider is local. Large photos are resized in the browser to at most 1600 px, so uploads stay small. |
+| 7 | **Phone photos over the upload limit** | Modern phone photos are often over 5 MB. | The browser resizes them to JPEG before upload, so a 4800×3600 PNG became 432 KB. |
+| 8 | **Untrusted uploads** | The client's `Content-Type` header can claim anything. | [`ImageType`](src/main/java/dev/akanksha/recognition/ImageType.java) checks the file's leading bytes. Anything else is rejected before it reaches the model. |
+| 9 | **Leaking provider errors** | A bad key produced `401: Incorrect API key provided: …` from the provider. | `ApiExceptionHandler` logs the real error on the server and returns a generic 502 message. A test checks that the client only ever gets that generic message. |
+| 10 | **UI showed every state at once** | The CSS `display: flex` on the state panels overrode the HTML `hidden` attribute, so the spinner, error and result all showed together. | Added a global `[hidden] { display: none !important; }` rule. I found this from a screenshot during browser testing. |
+
+## Real results and limitations
+
+I tested with the local `gemma3:4b` model on a CPU-only machine. Here is an honest summary:
+
+| Photo | Result | Verdict |
+|---|---|---|
+| Superga canvas sneakers | "Superga Sneakers", brand Superga, `Shoes > Sneakers` | Correct. It read the brand from the logo. It said "two pairs" when the photo shows one pair. |
+| Mug next to an Amazon Echo Dot | "White Mug", `Home & Kitchen > Drinkware > Mugs`, speaker mentioned in the description | Reasonable. In one earlier run it guessed "Nike" for the mug's logo and "Echo Dot (4th Gen)" for the speaker, and neither can be confirmed from the photo. |
+| A PDF file | Rejected with a clear message | Correct |
+
+The Gemini and OpenAI providers are covered by startup tests but haven't yet been run against their live APIs.
+
+What this shows:
+
+- **Small local models hallucinate details.** A 4B model gets the product type right but sometimes invents brands, generations or counts. Gemini or GPT-4o-class models are much more reliable here.
+- **Confidence is not calibrated.** The model reports about 95% even for uncertain answers. Treat it as a rough signal, not a probability.
+- **Results vary between runs** even at temperature 0.2.
+- **Speed depends on hardware.** On a CPU, expect about 36 s per image with the local model. A GPU or a cloud provider takes a few seconds.
+
+## What could be added next
+
+- **Product search links:** use the tags to search a store's catalogue or Google Shopping
+- **Several products per photo:** return a list instead of one product, with a bounding box drawn around each
+- **History:** save past results in a database (PostgreSQL with Spring Data) and show them in a gallery
+- **Catalogue matching (RAG):** store a shop's own products as embeddings with Spring AI's `VectorStore`, then match a photo to an exact SKU and price
+- **Streaming:** stream the description as the model writes it, so the UI isn't stuck on a spinner
+- **Camera capture** on mobile, using `capture="environment"`
+- **Docker image and CI:** a `Dockerfile` and a GitHub Actions workflow to build, test and publish
+- **Rate limiting** with Bucket4j, so a public demo can't use up the API quota
 
 ## Tests
 
@@ -88,8 +288,20 @@ curl -F image=@shoe.jpg http://localhost:8080/api/recognize
 ./mvnw test
 ```
 
-The tests cover image type detection, input validation, and the API's responses for success and error cases. The model is mocked, so no API key is needed.
+11 tests, and no API key or network needed:
+
+- **`ImageTypeTest`:** detects JPEG, PNG, GIF and WEBP from their bytes, and rejects PDFs, WAV files and empty files
+- **`ImageRecognitionServiceTest`:** empty or non-image uploads are rejected before the model is called
+- **`RecognitionControllerTest`:** success response, 400 for bad and missing files, and a 502 that doesn't leak the provider error
+- **`ProductImageRecognitionApplicationTests`:** the app starts with each provider, and the switch picks the right `ChatModel`
+
+## Credits
+
+Photos used for testing and the screenshots, from Wikimedia Commons:
+
+- [Blue Superga shoes](https://commons.wikimedia.org/wiki/File:Blue_Superga_shoes.jpg) by ConverseChucks, [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/)
+- [Amazon Echo Dot with normal coffee mug as size comparison](https://commons.wikimedia.org/wiki/File:Amazon_Echo_Dot_(virtual_digital_assistant)_with_normal_coffee_mug_as_size_comparison.jpg) by Pittigrilli, [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
 
 ## Author
 
-Akanksha Dubey ([@mee-akankshaa](https://github.com/mee-akankshaa))
+**Akanksha Dubey** · [@mee-akankshaa](https://github.com/mee-akankshaa)

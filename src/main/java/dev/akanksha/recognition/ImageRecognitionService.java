@@ -12,11 +12,13 @@ public class ImageRecognitionService {
             Look at the image and identify the main product in it.
             Rules:
             - Only describe what is actually visible. Do not invent model numbers or specs.
+            - If several products are visible, pick the one that is clearly the subject.
+              If none is, pick the most specific, identifiable product (one with a
+              recognisable brand, model or design) over generic items, and mention the
+              others in the description.
             - If the brand is not visible or identifiable, use "Unknown".
             - If the image does not show a product (e.g. a landscape or a person),
               set isProduct to false and describe what the image shows instead.
-            - confidence is a number between 0.0 and 1.0.
-            - Give up to 6 features and up to 8 lowercase tags.
             """;
 
     private final ChatClient chatClient;

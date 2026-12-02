@@ -59,6 +59,8 @@ button {
 
 .state { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; color: var(--muted); text-align: center; }
 .state.error { color: var(--danger); }
+.state p { margin: 12px 0 4px; }
+.hint { max-width: 280px; font-size: 13px; }
 .spinner {
   width: 32px; height: 32px; border-radius: 50%;
   border: 3px solid var(--line); border-top-color: var(--accent); animation: spin .8s linear infinite;
