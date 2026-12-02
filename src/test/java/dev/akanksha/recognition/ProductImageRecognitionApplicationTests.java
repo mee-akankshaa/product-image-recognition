@@ -28,7 +28,7 @@ class ProductImageRecognitionApplicationTests {
         void usesGemini() {
             assertThat(chatModel).isInstanceOf(GoogleGenAiChatModel.class);
             assertThat(info.info().provider()).isEqualTo("Google Gemini");
-            assertThat(info.info().model()).isEqualTo("gemini-2.5-flash");
+            assertThat(info.info().model()).isEqualTo("gemini-3.5-flash-lite");
         }
     }
 

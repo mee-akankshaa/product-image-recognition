@@ -6,7 +6,7 @@ The backend is Java 21 and Spring Boot. [Spring AI](https://spring.io/projects/s
 
 ![Product Lens identifying a pair of Superga sneakers](docs/screenshots/04-result-sneaker.png)
 
-<sub>A real result from the local `gemma3:4b` model through Ollama. The model read the brand from the logo on the shoe.</sub>
+<sub>A real result from Google Gemini (`gemini-3.5-flash-lite`), returned in about 2 seconds. The model read the brand from the logo on the shoe.</sub>
 
 ---
 
@@ -42,13 +42,17 @@ The backend is Java 21 and Spring Boot. [Spring AI](https://spring.io/projects/s
 |---|---|
 | ![Empty upload screen](docs/screenshots/01-home.png) | ![Photo selected, ready to analyse](docs/screenshots/02-selected.png) |
 
-| Analysing (local model hint) | Result |
+| Analysing | Result |
 |---|---|
 | ![Spinner while the model works](docs/screenshots/03-analysing.png) | ![Result card for the sneakers](docs/screenshots/04-result-sneaker.png) |
 
 | Two products in one photo | Unsupported file |
 |---|---|
 | ![Mug and smart speaker result](docs/screenshots/05-result-echo.png) | ![Clear error for a PDF upload](docs/screenshots/07-error.png) |
+
+| Same photo on the local Ollama model (`gemma3:4b`) |
+|---|
+| ![Ollama result for the sneakers](docs/screenshots/08-ollama-sneaker.png) |
 
 <details>
 <summary>Mobile view</summary>
@@ -66,7 +70,7 @@ All screenshots are of the running app with real model output. The header shows 
 | **Java 21** | Language and runtime | Current LTS release. Records make the AI response type a single line of code. |
 | **Spring Boot 4.2** | Web server, config, dependency injection | The standard way to build Java web apps. Auto-configuration means almost no setup code. |
 | **Spring AI 2.1** | Talks to the AI model | One `ChatClient` API for every provider, so switching between Gemini, Ollama and OpenAI is a config change, not a rewrite. It can attach images to a prompt (`.media(...)`) and turn the reply into a Java object (`.entity(...)`). |
-| **Google Gemini** (`gemini-2.5-flash`) | Default vision model | Fast, strong at reading images, and has a free API key from Google AI Studio |
+| **Google Gemini** (`gemini-3.5-flash-lite`) | Default vision model | Fast, strong at reading images, and has a free API key from Google AI Studio |
 | **Ollama** (`gemma3:4b`) | Local vision model | Free, needs no key and keeps images on your own machine. Gemma 3 4B is one of the smallest models that can actually see images. |
 | **OpenAI** (`gpt-4o-mini`) | Optional third provider | Widely used. Shows that the provider layer really is swappable. |
 | **Jackson `@JsonPropertyDescription`** | Describes each output field to the model | Spring AI builds a JSON schema from the record, and these descriptions go into it. This is how the model knows that a category should look like `Shoes > Sneakers`. |
@@ -195,7 +199,7 @@ Open http://localhost:8080.
 |---|---|---|
 | `AI_PROVIDER` | `google-genai` | `google-genai`, `ollama` or `openai` |
 | `GEMINI_API_KEY` | none | Needed for Gemini |
-| `GEMINI_MODEL` | `gemini-2.5-flash` | Gemini model |
+| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Gemini model |
 | `OLLAMA_BASE_URL` | `http://localhost:11434` | Where Ollama runs |
 | `OLLAMA_MODEL` | `gemma3:4b` | Any Ollama vision model, for example `qwen2.5vl:3b` |
 | `OPENAI_API_KEY` | none | Needed for OpenAI |
@@ -237,18 +241,18 @@ Send a `multipart/form-data` request with one field, `image`.
 curl -F image=@superga.jpg http://localhost:8080/api/recognize
 ```
 
-This is the real response for the sneaker photo above:
+This is the real response from Gemini for the sneaker photo above:
 
 ```json
 {
   "isProduct": true,
-  "productName": "Superga Sneakers",
+  "productName": "Superga 2750 Cotu Classic Navy Sneakers",
   "brand": "Superga",
-  "category": "Shoes > Sneakers",
+  "category": "Clothing & Accessories > Shoes > Athletic Shoes > Sneakers & Athletic Shoes",
   "confidence": 0.95,
-  "description": "Two pairs of navy blue Superga sneakers are shown on a grey surface. The shoes have white soles and silver laces.",
-  "features": ["Navy blue", "Canvas", "White soles", "Silver laces", "Sneakers", "Superga"],
-  "tags": ["sneakers", "canvas", "shoes", "navy", "white", "lace-up", "casual", "Superga"]
+  "description": "A pair of dark navy blue canvas low-top sneakers with white rubber soles and silver eyelets, placed on a grey carpet.",
+  "features": ["Navy blue canvas upper", "White rubber sole", "Silver metal eyelets", "Lace-up closure", "Superga brand logo on the side tag and insole"],
+  "tags": ["superga", "sneakers", "canvas shoes", "navy blue", "low top", "footwear", "casual shoes"]
 }
 ```
 
@@ -262,7 +266,7 @@ This is the real response for the sneaker photo above:
 ### `GET /api/info`
 
 ```json
-{ "provider": "Ollama (local)", "model": "gemma3:4b" }
+{ "provider": "Google Gemini", "model": "gemini-3.5-flash-lite" }
 ```
 
 ## Challenges and how I solved them
@@ -278,26 +282,28 @@ This is the real response for the sneaker photo above:
 | 7 | **Phone photos over the upload limit** | Modern phone photos are often over 5 MB. | The browser resizes them to JPEG before upload, so a 4800×3600 PNG became 432 KB. |
 | 8 | **Untrusted uploads** | The client's `Content-Type` header can claim anything. | [`ImageType`](src/main/java/dev/akanksha/recognition/ImageType.java) checks the file's leading bytes. Anything else is rejected before it reaches the model. |
 | 9 | **Leaking provider errors** | A bad key produced `401: Incorrect API key provided: …` from the provider. | `ApiExceptionHandler` logs the real error on the server and returns a generic 502 message. A test checks that the client only ever gets that generic message. |
-| 10 | **UI showed every state at once** | The CSS `display: flex` on the state panels overrode the HTML `hidden` attribute, so the spinner, error and result all showed together. | Added a global `[hidden] { display: none !important; }` rule. I found this from a screenshot during browser testing. |
+| 10 | **Default model retired** | The first default, `gemini-2.5-flash`, returned "no longer available to new users" with a fresh key, and the larger 3.x Flash models returned "high demand" errors. | Listed the models the key can use, tested each one, and switched the default to `gemini-3.5-flash-lite`. `GEMINI_MODEL` changes it without a rebuild. |
+| 11 | **UI showed every state at once** | The CSS `display: flex` on the state panels overrode the HTML `hidden` attribute, so the spinner, error and result all showed together. | Added a global `[hidden] { display: none !important; }` rule. I found this from a screenshot during browser testing. |
 
 ## Real results and limitations
 
-I tested with the local `gemma3:4b` model on a CPU-only machine. Here is an honest summary:
+I tested the same photos with Google Gemini and with a small local model on a CPU-only machine:
 
-| Photo | Result | Verdict |
+| Photo | Gemini `gemini-3.5-flash-lite` | Ollama `gemma3:4b` (CPU) |
 |---|---|---|
-| Superga canvas sneakers | "Superga Sneakers", brand Superga, `Shoes > Sneakers` | Correct. It read the brand from the logo. It said "two pairs" when the photo shows one pair. |
-| Mug next to an Amazon Echo Dot | "White Mug", `Home & Kitchen > Drinkware > Mugs`, speaker mentioned in the description | Reasonable. In one earlier run it guessed "Nike" for the mug's logo and "Echo Dot (4th Gen)" for the speaker, and neither can be confirmed from the photo. |
-| A PDF file | Rejected with a clear message | Correct |
+| Superga canvas sneakers | "Superga 2750 Cotu Classic Navy Sneakers", brand Superga, one pair, silver eyelets. **Correct**, though the exact model name "2750" is a guess from the shoe's shape. | "Superga Sneakers", brand Superga. Brand **correct**, but it said "two pairs" and "silver laces". |
+| Mug next to an Amazon Echo Dot | "Amazon Echo Dot", `Electronics > Audio > Smart Speakers`, mug mentioned in the description. **Correct.** | "White Mug". In one run it guessed "Nike" for the mug's logo and "Echo Dot (4th Gen)" for the speaker, and neither can be confirmed from the photo. |
+| Time per image | **About 2–3 s** | About 36 s (80 s for the first image while the model loads) |
+| A PDF file | Rejected with a clear message | Same |
 
-The Gemini and OpenAI providers are covered by startup tests. Both reached their live APIs and returned "invalid key" errors for a placeholder key, so the full request path works up to authentication. Neither has been run with a real key yet.
+OpenAI is covered by a startup test, and it reached the live API with a placeholder key. It hasn't been run with a real key.
 
 What this shows:
 
-- **Small local models hallucinate details.** A 4B model gets the product type right but sometimes invents brands, generations or counts. Gemini or GPT-4o-class models are much more reliable here.
-- **Confidence is not calibrated.** The model reports about 95% even for uncertain answers. Treat it as a rough signal, not a probability.
+- **Model size matters.** Gemini picked the right subject and read the details correctly. The 4B local model gets the product type right but sometimes invents brands, generations or counts.
+- **Confidence is not calibrated.** Both models report 90–95% even when parts of the answer are guesses. Treat it as a rough signal, not a probability.
 - **Results vary between runs** even at temperature 0.2.
-- **Speed depends on hardware.** On a CPU, expect about 36 s per image with the local model. A GPU or a cloud provider takes a few seconds.
+- **Local models trade speed and accuracy for privacy and zero cost.** They are fine for offline demos, and a cloud model is the better choice for real use.
 
 ## What could be added next
 
